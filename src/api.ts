@@ -56,6 +56,14 @@ export class ApiClient {
     })
   }
 
+  graph(threshold = 0.4): Promise<{
+    nodes: Array<{ id: string; title: string; chunks: number }>
+    edges: Array<{ source: string; target: string; similarity: number }>
+    threshold: number
+  }> {
+    return this.request(`/documents/graph?threshold=${threshold}`)
+  }
+
   feedback(messageId: string, rating: 1 | -1, comment?: string): Promise<{ success: boolean }> {
     return this.request('/feedback', {
       method: 'POST',

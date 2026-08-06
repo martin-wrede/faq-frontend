@@ -3,8 +3,9 @@ import type { Config } from './types'
 import { ApiClient } from './api'
 import AdminView from './components/AdminView'
 import ChatView from './components/ChatView'
+import GraphView from './components/GraphView'
 
-type Tab = 'chat' | 'admin'
+type Tab = 'chat' | 'admin' | 'graph'
 
 const STORAGE_KEY = 'faq_assistant_config'
 
@@ -51,7 +52,7 @@ export default function App() {
         <div className="flex items-center gap-6">
           <span className="font-semibold text-gray-900 tracking-tight">FAQ Assistant</span>
           <div className="flex gap-1">
-            {(['chat', 'admin'] as Tab[]).map((t) => (
+            {(['chat', 'admin', 'graph'] as Tab[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
@@ -61,7 +62,7 @@ export default function App() {
                     : 'text-gray-600 hover:bg-gray-100'
                 }`}
               >
-                {t === 'chat' ? '💬 Chat' : '📂 Documents'}
+                {t === 'chat' ? '💬 Chat' : t === 'admin' ? '📂 Documents' : '🕸 Graph'}
               </button>
             ))}
           </div>
@@ -85,8 +86,10 @@ export default function App() {
           </div>
         ) : tab === 'chat' ? (
           <ChatView client={client!} />
-        ) : (
+        ) : tab === 'admin' ? (
           <AdminView client={client!} />
+        ) : (
+          <GraphView client={client!} />
         )}
       </main>
 
