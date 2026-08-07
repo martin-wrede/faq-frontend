@@ -56,6 +56,10 @@ export class ApiClient {
     })
   }
 
+  documentContent(id: string): Promise<{ content: string; title: string; filename: string }> {
+    return this.request(`/documents/${id}/content`)
+  }
+
   graph(threshold = 0.4): Promise<{
     nodes: Array<{ id: string; title: string; chunks: number }>
     edges: Array<{ source: string; target: string; similarity: number }>

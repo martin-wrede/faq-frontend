@@ -44,6 +44,25 @@ export default function AdminView({ client }: Props) {
   // Delete confirmation
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
+  // Preview modal
+  const [preview, setPreview] = useState<{ title: string; filename: string; content: string } | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+
+  async function handlePreview(doc: Document) {
+    const ext = doc.filename.split('.').pop()?.toLowerCase()
+    if (!['txt', 'md'].includes(ext ?? '')) return
+    setPreviewLoading(true)
+    setPreview(null)
+    try {
+      const res = await client.documentContent(doc.id)
+      setPreview(res)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setPreviewLoading(false)
+    }
+  }
+
   const fetchDocs = useCallback(async () => {
     try {
       setError(null)
@@ -220,7 +239,16 @@ export default function AdminView({ client }: Props) {
               {docs.map((doc) => (
                 <div key={doc.id} className="px-5 py-4 flex items-center gap-4">
                   <div className="flex-1 min-w-0">
-                    <p className="font-medium text-gray-900 truncate">{doc.title}</p>
+                    {['txt', 'md'].includes(doc.filename.split('.').pop()?.toLowerCase() ?? '') ? (
+                      <button
+                        onClick={() => handlePreview(doc)}
+                        className="font-medium text-blue-600 hover:text-blue-800 hover:underline truncate text-left block w-full"
+                      >
+                        {doc.title}
+                      </button>
+                    ) : (
+                      <p className="font-medium text-gray-900 truncate">{doc.title}</p>
+                    )}
                     <p className="text-xs text-gray-400 mt-0.5">
                       {doc.filename} · {formatBytes(doc.size_bytes)} · {formatDate(doc.created_at)}
                     </p>
@@ -255,5 +283,40 @@ export default function AdminView({ client }: Props) {
         </div>
       </div>
     </div>
+
+    {/* Preview modal */}
+    {(previewLoading || preview) && (
+      <div
+        className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+        onClick={() => { setPreview(null); setPreviewLoading(false) }}
+      >
+        <div
+          className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[80vh] flex flex-col"
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 shrink-0">
+            <div>
+              <h3 className="font-semibold text-gray-900">{preview?.title ?? 'Loading…'}</h3>
+              {preview && <p className="text-xs text-gray-400 mt-0.5">{preview.filename}</p>}
+            </div>
+            <button
+              onClick={() => { setPreview(null); setPreviewLoading(false) }}
+              className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
+            >
+              ×
+            </button>
+          </div>
+          <div className="overflow-y-auto p-6">
+            {previewLoading ? (
+              <p className="text-sm text-gray-400 text-center py-8">Loading…</p>
+            ) : (
+              <pre className="text-sm text-gray-700 whitespace-pre-wrap font-mono leading-relaxed">
+                {preview?.content}
+              </pre>
+            )}
+          </div>
+        </div>
+      </div>
+    )}
   )
 }
