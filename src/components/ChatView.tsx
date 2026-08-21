@@ -220,11 +220,23 @@ function SourceList({ sources }: { sources: Source[] }) {
           {sources.map((src, i) => (
             <div
               key={src.doc_id + i}
-              className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2"
+              className={`rounded-lg px-3 py-2 border ${
+                src.match_type === 'exact'
+                  ? 'bg-green-50 border-green-200'
+                  : 'bg-gray-50 border-gray-200'
+              }`}
             >
               <div className="flex items-center justify-between mb-1">
                 <span className="text-xs font-medium text-gray-700">{src.doc_title}</span>
-                <span className="text-xs text-gray-400 ml-2">{Math.round(src.score * 100)}%</span>
+                {src.match_type === 'exact' ? (
+                  <span className="text-xs font-semibold text-green-700 bg-green-100 px-1.5 py-0.5 rounded-full ml-2">
+                    ✓ Exact match
+                  </span>
+                ) : (
+                  <span className="text-xs text-gray-400 ml-2">
+                    {Math.round(src.score * 100)}% similar
+                  </span>
+                )}
               </div>
               {src.excerpt && (
                 <p className="text-xs text-gray-500 leading-relaxed line-clamp-3">{src.excerpt}</p>

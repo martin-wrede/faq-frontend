@@ -21,6 +21,7 @@ export interface Source {
   doc_title: string
   score: number
   excerpt: string
+  match_type?: 'exact' | 'semantic'
 }
 
 export interface ChatMessage {
