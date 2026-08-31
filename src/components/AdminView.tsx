@@ -26,20 +26,31 @@ interface Props {
   client: ApiClient
 }
 
+type QueueStatus = 'pending' | 'uploading' | 'done' | 'error'
+
+interface QueuedFile {
+  file: File
+  status: QueueStatus
+  error?: string
+}
+
 export default function AdminView({ client }: Props) {
   const [docs, setDocs] = useState<Document[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  // Upload state
-  const [file, setFile] = useState<File | null>(null)
-  const [title, setTitle] = useState('')
-  const [content, setContent] = useState('')
-  const [showContentField, setShowContentField] = useState(false)
+  // Upload queue
+  const [queue, setQueue] = useState<QueuedFile[]>([])
+  const [title, setTitle] = useState('')     // single-file mode only
+  const [content, setContent] = useState('') // single-file mode only
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const single = queue.length === 1
+  const needsContent = single && !queue[0].file.name.match(/\.(txt|md)$/i)
+  const pendingCount = queue.filter((q) => q.status === 'pending' || q.status === 'error').length
 
   // Delete confirmation
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -77,11 +88,31 @@ export default function AdminView({ client }: Props) {
 
   useEffect(() => { fetchDocs() }, [fetchDocs])
 
-  function handleFileSelect(selected: File) {
-    setFile(selected)
-    setTitle(selected.name.replace(/\.[^.]+$/, ''))
-    const needsContent = !selected.name.match(/\.(txt|md)$/i)
-    setShowContentField(needsContent)
+  function addFiles(selected: FileList | File[]) {
+    const incoming = Array.from(selected)
+    if (incoming.length === 0) return
+    setQueue((prev) => {
+      // Skip files already queued (same name + size)
+      const known = new Set(prev.map((q) => `${q.file.name}_${q.file.size}`))
+      const fresh = incoming
+        .filter((f) => !known.has(`${f.name}_${f.size}`))
+        .map((f): QueuedFile => ({ file: f, status: 'pending' }))
+      const next = [...prev, ...fresh]
+      // Prefill the title field when this leaves us with exactly one file
+      if (next.length === 1) setTitle(next[0].file.name.replace(/\.[^.]+$/, ''))
+      return next
+    })
+    setUploadError(null)
+  }
+
+  function removeFromQueue(index: number) {
+    setQueue((prev) => prev.filter((_, i) => i !== index))
+    setUploadError(null)
+  }
+
+  function clearQueue() {
+    setQueue([])
+    setTitle('')
     setContent('')
     setUploadError(null)
   }
@@ -89,25 +120,53 @@ export default function AdminView({ client }: Props) {
   function handleDrop(e: React.DragEvent) {
     e.preventDefault()
     setDragOver(false)
-    const f = e.dataTransfer.files[0]
-    if (f) handleFileSelect(f)
+    if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files)
   }
 
   async function handleUpload() {
-    if (!file) return
+    if (queue.length === 0 || uploading) return
     setUploading(true)
     setUploadError(null)
-    try {
-      const doc = await client.uploadDocument(file, title || undefined, content || undefined)
-      setDocs((prev) => [doc, ...prev])
-      setFile(null)
-      setTitle('')
-      setContent('')
-      setShowContentField(false)
-    } catch (e) {
-      setUploadError((e as Error).message)
-    } finally {
-      setUploading(false)
+
+    const isSingle = queue.length === 1
+    let failures = 0
+
+    // Sequential upload — keeps server load predictable and lets each
+    // file report its own status.
+    for (let i = 0; i < queue.length; i++) {
+      if (queue[i].status === 'done') continue
+
+      setQueue((prev) => prev.map((q, idx) =>
+        idx === i ? { ...q, status: 'uploading', error: undefined } : q
+      ))
+
+      try {
+        const f = queue[i].file
+        const doc = await client.uploadDocument(
+          f,
+          isSingle ? (title || undefined) : f.name.replace(/\.[^.]+$/, ''),
+          isSingle ? (content || undefined) : undefined,
+        )
+        setDocs((prev) => [doc, ...prev])
+        setQueue((prev) => prev.map((q, idx) =>
+          idx === i ? { ...q, status: 'done' } : q
+        ))
+      } catch (e) {
+        failures++
+        const msg = (e as Error).message
+        setQueue((prev) => prev.map((q, idx) =>
+          idx === i ? { ...q, status: 'error', error: msg } : q
+        ))
+      }
+    }
+
+    setUploading(false)
+
+    if (failures === 0) {
+      // All good — clear the queue after a brief moment so the user sees the ticks
+      setTimeout(() => clearQueue(), 1200)
+    } else {
+      setUploadError(`${failures} file${failures !== 1 ? 's' : ''} failed. Fix or remove them, then retry.`)
     }
   }
 
@@ -129,7 +188,9 @@ export default function AdminView({ client }: Props) {
 
         {/* Upload card */}
         <div className="bg-white rounded-xl border border-gray-200 p-5">
-          <h2 className="font-semibold text-gray-900 mb-4">Upload Document</h2>
+          <h2 className="font-semibold text-gray-900 mb-4">
+            Upload Documents
+          </h2>
 
           {/* Drop zone */}
           <div
@@ -140,7 +201,7 @@ export default function AdminView({ client }: Props) {
             className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors ${
               dragOver
                 ? 'border-blue-400 bg-blue-50'
-                : file
+                : queue.length > 0
                 ? 'border-green-400 bg-green-50'
                 : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
             }`}
@@ -148,65 +209,114 @@ export default function AdminView({ client }: Props) {
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               accept=".txt,.md,.pdf,.docx"
               className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileSelect(f) }}
+              onChange={(e) => {
+                if (e.target.files) addFiles(e.target.files)
+                e.target.value = '' // allow re-selecting the same file
+              }}
             />
-            {file ? (
-              <div>
-                <p className="font-medium text-green-700">{file.name}</p>
-                <p className="text-sm text-gray-500 mt-0.5">{formatBytes(file.size)}</p>
-                <button
-                  onClick={(e) => { e.stopPropagation(); setFile(null); setContent(''); setShowContentField(false) }}
-                  className="text-xs text-gray-400 hover:text-gray-600 mt-1"
-                >
-                  Remove
-                </button>
-              </div>
-            ) : (
-              <div>
-                <p className="text-gray-500 text-sm">Drop a file here or <span className="text-blue-600 font-medium">browse</span></p>
-                <p className="text-xs text-gray-400 mt-1">TXT, MD (auto-indexed) · PDF, DOCX (paste text below)</p>
-              </div>
-            )}
+            <p className="text-gray-500 text-sm">
+              {queue.length > 0
+                ? <>Drop more files or <span className="text-blue-600 font-medium">browse</span></>
+                : <>Drop files here or <span className="text-blue-600 font-medium">browse</span></>}
+            </p>
+            <p className="text-xs text-gray-400 mt-1">
+              Multiple files supported · TXT, MD (auto-indexed) · PDF, DOCX (text must be pasted)
+            </p>
           </div>
 
-          {file && (
+          {/* Queue */}
+          {queue.length > 0 && (
             <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+
+              <div className="border border-gray-200 rounded-lg divide-y divide-gray-100">
+                {queue.map((q, i) => (
+                  <div key={`${q.file.name}_${i}`} className="flex items-center gap-3 px-3 py-2">
+                    <span className="shrink-0 w-5 text-center">
+                      {q.status === 'done' ? <span className="text-green-600">✓</span>
+                        : q.status === 'error' ? <span className="text-red-500">✕</span>
+                        : q.status === 'uploading' ? (
+                          <svg className="animate-spin h-3.5 w-3.5 text-blue-600 inline" viewBox="0 0 24 24" fill="none">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                          </svg>
+                        ) : <span className="text-gray-300">•</span>}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-sm truncate ${q.status === 'error' ? 'text-red-600' : 'text-gray-700'}`}>
+                        {q.file.name}
+                      </p>
+                      {q.error && <p className="text-xs text-red-500 truncate">{q.error}</p>}
+                    </div>
+                    <span className="text-xs text-gray-400 shrink-0">{formatBytes(q.file.size)}</span>
+                    {!uploading && q.status !== 'done' && (
+                      <button
+                        onClick={() => removeFromQueue(i)}
+                        className="text-gray-300 hover:text-red-400 shrink-0 text-sm"
+                        title="Remove from queue"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
 
-              {showContentField && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Paste extracted text{' '}
-                    <span className="font-normal text-gray-400">(required for PDF/DOCX to be indexed now)</span>
-                  </label>
-                  <textarea
-                    value={content}
-                    onChange={(e) => setContent(e.target.value)}
-                    rows={6}
-                    placeholder="Paste the document's plain text here. Without it the file is stored but not searchable until text is provided."
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
-                  />
-                </div>
+              {/* Title + pasted text — single file only */}
+              {single && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
+                    <input
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  {needsContent && (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Paste extracted text{' '}
+                        <span className="font-normal text-gray-400">(required for PDF/DOCX to be indexed now)</span>
+                      </label>
+                      <textarea
+                        value={content}
+                        onChange={(e) => setContent(e.target.value)}
+                        rows={6}
+                        placeholder="Paste the document's plain text here. Without it the file is stored but not searchable until text is provided."
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
+                      />
+                    </div>
+                  )}
+                </>
               )}
 
-              {uploadError && (
-                <p className="text-sm text-red-600">{uploadError}</p>
+              {/* Multi-file note about PDF/DOCX */}
+              {!single && queue.some((q) => !q.file.name.match(/\.(txt|md)$/i)) && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  PDF/DOCX files will be stored but not searchable — they need their text pasted in.
+                  Upload those individually to add their content.
+                </p>
               )}
 
-              <div className="flex justify-end">
+              {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
+
+              <div className="flex justify-end items-center gap-3">
+                {!uploading && (
+                  <button
+                    onClick={clearQueue}
+                    className="text-sm text-gray-400 hover:text-gray-600 px-2 py-2"
+                  >
+                    Clear all
+                  </button>
+                )}
                 <button
                   onClick={handleUpload}
-                  disabled={uploading}
+                  disabled={uploading || pendingCount === 0}
                   className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   {uploading && (
@@ -215,7 +325,11 @@ export default function AdminView({ client }: Props) {
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                     </svg>
                   )}
-                  {uploading ? 'Uploading…' : 'Upload & Index'}
+                  {uploading
+                    ? `Uploading ${queue.filter((q) => q.status === 'done').length + 1} of ${queue.length}…`
+                    : queue.length > 1
+                    ? `Upload & Index ${pendingCount} files`
+                    : 'Upload & Index'}
                 </button>
               </div>
             </div>
