@@ -1,4 +1,4 @@
-import type { Config, Document, Source } from './types'
+import type { Config, Document, Source, Usage } from './types'
 
 export class ApiClient {
   private baseUrl: string
@@ -54,6 +54,10 @@ export class ApiClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, session_id: sessionId }),
     })
+  }
+
+  usage(): Promise<Usage> {
+    return this.request('/usage')
   }
 
   documentContent(id: string): Promise<{ content: string; title: string; filename: string }> {

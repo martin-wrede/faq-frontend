@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { ApiClient } from '../api'
-import type { Document } from '../types'
+import type { Document, Usage, UsageMetric } from '../types'
 
 const STATUS_STYLES: Record<string, string> = {
   indexed:            'bg-green-100 text-green-800',
@@ -34,10 +34,54 @@ interface QueuedFile {
   error?: string
 }
 
+/** Colour thresholds shared by both usage bars */
+function barTone(percent: number | null) {
+  if (percent === null) return 'bg-blue-500'
+  if (percent >= 90) return 'bg-red-500'
+  if (percent >= 70) return 'bg-amber-500'
+  return 'bg-green-500'
+}
+
+function UsageBar({ label, metric, unit }: { label: string; metric: UsageMetric; unit: string }) {
+  const unlimited = metric.max === null
+  const pct = unlimited ? 0 : Math.min(100, metric.percent ?? 0)
+
+  return (
+    <div className="flex-1 min-w-[180px]">
+      <div className="flex items-baseline justify-between mb-1">
+        <span className="text-xs font-medium text-gray-600">{label}</span>
+        <span className="text-xs text-gray-500 tabular-nums">
+          {unlimited
+            ? `${metric.used.toLocaleString()} ${unit}`
+            : `${metric.used.toLocaleString()} / ${metric.max?.toLocaleString()}`}
+        </span>
+      </div>
+      {unlimited ? (
+        <div className="text-xs text-gray-400">Unlimited</div>
+      ) : (
+        <>
+          <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${barTone(metric.percent)}`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          {pct >= 90 && (
+            <p className="text-xs text-red-600 mt-1">
+              {metric.used >= (metric.max ?? 0) ? 'Limit reached' : 'Almost full'}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function AdminView({ client }: Props) {
   const [docs, setDocs] = useState<Document[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [usage, setUsage] = useState<Usage | null>(null)
 
   // Upload queue
   const [queue, setQueue] = useState<QueuedFile[]>([])
@@ -74,6 +118,16 @@ export default function AdminView({ client }: Props) {
     }
   }
 
+  // Usage is optional — older backends (e.g. the self-hosted edition)
+  // don't expose /usage, so a failure here must not break the page.
+  const fetchUsage = useCallback(async () => {
+    try {
+      setUsage(await client.usage())
+    } catch {
+      setUsage(null)
+    }
+  }, [client])
+
   const fetchDocs = useCallback(async () => {
     try {
       setError(null)
@@ -84,7 +138,8 @@ export default function AdminView({ client }: Props) {
     } finally {
       setLoading(false)
     }
-  }, [client])
+    fetchUsage()
+  }, [client, fetchUsage])
 
   useEffect(() => { fetchDocs() }, [fetchDocs])
 
@@ -157,16 +212,25 @@ export default function AdminView({ client }: Props) {
         setQueue((prev) => prev.map((q, idx) =>
           idx === i ? { ...q, status: 'error', error: msg } : q
         ))
+        // A plan limit applies to every remaining file — stop instead of
+        // retrying the whole queue against a closed door.
+        if (/limit reached/i.test(msg)) {
+          setUploadError(msg)
+          break
+        }
       }
     }
 
     setUploading(false)
+    fetchUsage()
 
     if (failures === 0) {
       // All good — clear the queue after a brief moment so the user sees the ticks
       setTimeout(() => clearQueue(), 1200)
     } else {
-      setUploadError(`${failures} file${failures !== 1 ? 's' : ''} failed. Fix or remove them, then retry.`)
+      setUploadError((prev) =>
+        prev ?? `${failures} file${failures !== 1 ? 's' : ''} failed. Fix or remove them, then retry.`
+      )
     }
   }
 
@@ -174,6 +238,7 @@ export default function AdminView({ client }: Props) {
     try {
       await client.deleteDocument(id)
       setDocs((prev) => prev.filter((d) => d.id !== id))
+      fetchUsage()
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -185,6 +250,22 @@ export default function AdminView({ client }: Props) {
     <>
     <div className="h-full overflow-y-auto">
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+
+        {/* Usage card */}
+        {usage && (
+          <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold text-gray-900 text-sm">Your plan</h2>
+              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                {usage.plan_label}
+              </span>
+            </div>
+            <div className="flex gap-6 flex-wrap">
+              <UsageBar label="Documents" metric={usage.documents} unit="documents" />
+              <UsageBar label={`Questions (${usage.period})`} metric={usage.queries} unit="questions" />
+            </div>
+          </div>
+        )}
 
         {/* Upload card */}
         <div className="bg-white rounded-xl border border-gray-200 p-5">

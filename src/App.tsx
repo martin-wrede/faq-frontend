@@ -9,7 +9,22 @@ type Tab = 'chat' | 'admin' | 'graph'
 
 const STORAGE_KEY = 'faq_assistant_config'
 
+// Build-time configuration (per-client deployments).
+// Set VITE_API_URL and VITE_API_KEY in the build environment — the app then
+// works immediately with no Settings dialog. Left unset, the app falls back to
+// the manual Settings flow (useful for development and demos).
+const BUILD_API_URL     = (import.meta.env.VITE_API_URL     ?? '').trim()
+const BUILD_API_KEY     = (import.meta.env.VITE_API_KEY     ?? '').trim()
+const BUILD_CLIENT_NAME = (import.meta.env.VITE_CLIENT_NAME ?? '').trim()
+const IS_MANAGED        = Boolean(BUILD_API_URL && BUILD_API_KEY)
+
+const APP_TITLE = BUILD_CLIENT_NAME
+  ? `${BUILD_CLIENT_NAME} — FAQ Assistant`
+  : 'FAQ Assistant'
+
 function loadConfig(): Config {
+  // A managed build always uses its baked-in configuration
+  if (IS_MANAGED) return { apiUrl: BUILD_API_URL, apiKey: BUILD_API_KEY }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) return JSON.parse(raw) as Config
@@ -27,10 +42,12 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [draft, setDraft] = useState<Config>(config)
 
-  // Show settings on first load if not configured
+  // Show settings on first load if not configured (never in managed builds)
   useEffect(() => {
-    if (!config.apiUrl || !config.apiKey) setShowSettings(true)
+    if (!IS_MANAGED && (!config.apiUrl || !config.apiKey)) setShowSettings(true)
   }, [])
+
+  useEffect(() => { document.title = APP_TITLE }, [])
 
   const isConfigured = Boolean(config.apiUrl && config.apiKey)
   const client = isConfigured ? new ApiClient(config) : null
@@ -50,7 +67,9 @@ export default function App() {
       {/* Top nav */}
       <nav className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-6">
-          <span className="font-semibold text-gray-900 tracking-tight">FAQ Assistant</span>
+          <span className="font-semibold text-gray-900 tracking-tight">
+            {BUILD_CLIENT_NAME || 'FAQ Assistant'}
+          </span>
           <div className="flex gap-1">
             {(['chat', 'admin', 'graph'] as Tab[]).map((t) => (
               <button
@@ -67,12 +86,14 @@ export default function App() {
             ))}
           </div>
         </div>
-        <button
-          onClick={() => { setDraft(config); setShowSettings(true) }}
-          className="text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-gray-100"
-        >
-          ⚙️ Settings
-        </button>
+        {!IS_MANAGED && (
+          <button
+            onClick={() => { setDraft(config); setShowSettings(true) }}
+            className="text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-gray-100"
+          >
+            ⚙️ Settings
+          </button>
+        )}
       </nav>
 
       {/* Main content */}

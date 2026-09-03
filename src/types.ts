@@ -24,6 +24,23 @@ export interface Source {
   match_type?: 'exact' | 'semantic'
 }
 
+export interface UsageMetric {
+  used: number
+  /** null means unlimited */
+  max: number | null
+  percent: number | null
+}
+
+export interface Usage {
+  plan: string
+  plan_label: string
+  period: string
+  documents: UsageMetric
+  queries: UsageMetric
+  uploads_this_month: number
+  chunks_this_month: number
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
