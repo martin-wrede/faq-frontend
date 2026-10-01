@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { ApiClient } from '../api'
 import type { Document, Usage, UsageMetric } from '../types'
+import { extractText, needsExtraction } from '../extractText'
 
 const STATUS_STYLES: Record<string, string> = {
   indexed:            'bg-green-100 text-green-800',
@@ -26,12 +27,14 @@ interface Props {
   client: ApiClient
 }
 
-type QueueStatus = 'pending' | 'uploading' | 'done' | 'error'
+type QueueStatus = 'pending' | 'extracting' | 'uploading' | 'done' | 'error'
 
 interface QueuedFile {
   file: File
   status: QueueStatus
   error?: string
+  /** Set when the file needed extraction but produced no usable text */
+  warning?: string
 }
 
 /** Colour thresholds shared by both usage bars */
@@ -191,20 +194,35 @@ export default function AdminView({ client }: Props) {
     for (let i = 0; i < queue.length; i++) {
       if (queue[i].status === 'done') continue
 
-      setQueue((prev) => prev.map((q, idx) =>
-        idx === i ? { ...q, status: 'uploading', error: undefined } : q
-      ))
-
       try {
         const f = queue[i].file
+
+        // PDF/DOCX carry no plain text, so pull it out in the browser and
+        // send it along — the API indexes whatever arrives in `content`.
+        let extracted: string | undefined
+        let warning: string | undefined
+
+        if (needsExtraction(f.name) && !(isSingle && content)) {
+          setQueue((prev) => prev.map((q, idx) =>
+            idx === i ? { ...q, status: 'extracting', error: undefined } : q
+          ))
+          const res = await extractText(f)
+          if (res.status === 'ok') extracted = res.text
+          else warning = res.message
+        }
+
+        setQueue((prev) => prev.map((q, idx) =>
+          idx === i ? { ...q, status: 'uploading', error: undefined, warning } : q
+        ))
+
         const doc = await client.uploadDocument(
           f,
           isSingle ? (title || undefined) : f.name.replace(/\.[^.]+$/, ''),
-          isSingle ? (content || undefined) : undefined,
+          isSingle ? (content || extracted) : extracted,
         )
         setDocs((prev) => [doc, ...prev])
         setQueue((prev) => prev.map((q, idx) =>
-          idx === i ? { ...q, status: 'done' } : q
+          idx === i ? { ...q, status: 'done', warning } : q
         ))
       } catch (e) {
         failures++
@@ -304,7 +322,7 @@ export default function AdminView({ client }: Props) {
                 : <>Drop files here or <span className="text-blue-600 font-medium">browse</span></>}
             </p>
             <p className="text-xs text-gray-400 mt-1">
-              Multiple files supported · TXT, MD (auto-indexed) · PDF, DOCX (text must be pasted)
+              Multiple files supported · TXT, MD, PDF, DOCX — all indexed automatically
             </p>
           </div>
 
@@ -316,9 +334,11 @@ export default function AdminView({ client }: Props) {
                 {queue.map((q, i) => (
                   <div key={`${q.file.name}_${i}`} className="flex items-center gap-3 px-3 py-2">
                     <span className="shrink-0 w-5 text-center">
-                      {q.status === 'done' ? <span className="text-green-600">✓</span>
-                        : q.status === 'error' ? <span className="text-red-500">✕</span>
-                        : q.status === 'uploading' ? (
+                      {q.status === 'done' ? (
+                        q.warning ? <span className="text-amber-500" title={q.warning}>!</span>
+                                  : <span className="text-green-600">✓</span>
+                      ) : q.status === 'error' ? <span className="text-red-500">✕</span>
+                        : q.status === 'uploading' || q.status === 'extracting' ? (
                           <svg className="animate-spin h-3.5 w-3.5 text-blue-600 inline" viewBox="0 0 24 24" fill="none">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
@@ -328,8 +348,14 @@ export default function AdminView({ client }: Props) {
                     <div className="flex-1 min-w-0">
                       <p className={`text-sm truncate ${q.status === 'error' ? 'text-red-600' : 'text-gray-700'}`}>
                         {q.file.name}
+                        {q.status === 'extracting' && (
+                          <span className="text-xs text-blue-600 ml-2">reading text…</span>
+                        )}
                       </p>
                       {q.error && <p className="text-xs text-red-500 truncate">{q.error}</p>}
+                      {q.warning && !q.error && (
+                        <p className="text-xs text-amber-700 leading-snug mt-0.5">{q.warning}</p>
+                      )}
                     </div>
                     <span className="text-xs text-gray-400 shrink-0">{formatBytes(q.file.size)}</span>
                     {!uploading && q.status !== 'done' && (
@@ -376,11 +402,11 @@ export default function AdminView({ client }: Props) {
                 </>
               )}
 
-              {/* Multi-file note about PDF/DOCX */}
-              {!single && queue.some((q) => !q.file.name.match(/\.(txt|md)$/i)) && (
-                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  PDF/DOCX files will be stored but not searchable — they need their text pasted in.
-                  Upload those individually to add their content.
+              {/* PDF/DOCX are read in the browser before upload */}
+              {queue.some((q) => needsExtraction(q.file.name)) && (
+                <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+                  Text is read from PDF and DOCX files in your browser before upload.
+                  Scanned PDFs without a text layer can't be indexed — they need OCR first.
                 </p>
               )}
 
