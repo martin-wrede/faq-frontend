@@ -105,12 +105,16 @@ export default function App() {
               <p className="text-sm">Open Settings and enter your API URL and API key.</p>
             </div>
           </div>
-        ) : tab === 'chat' ? (
-          <ChatView client={client!} />
-        ) : tab === 'admin' ? (
-          <AdminView client={client!} />
         ) : (
-          <GraphView client={client!} />
+          <>
+            {/* Chat stays mounted (just hidden) so the conversation survives tab switches.
+                The key resets it when the API URL or key changes. */}
+            <div className={tab === 'chat' ? 'h-full' : 'hidden'}>
+              <ChatView key={config.apiUrl + config.apiKey} client={client!} />
+            </div>
+            {tab === 'admin' && <AdminView client={client!} />}
+            {tab === 'graph' && <GraphView client={client!} />}
+          </>
         )}
       </main>
 
