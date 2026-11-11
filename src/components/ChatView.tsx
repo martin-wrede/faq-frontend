@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import type { ApiClient } from '../api'
 import type { ChatMessage, Source } from '../types'
+import { useDocPreview, DocPreviewModal } from './DocPreview'
 
 interface Props {
   client: ApiClient
@@ -14,6 +15,7 @@ export default function ChatView({ client }: Props) {
   const [error, setError] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const docPreview = useDocPreview(client)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -117,7 +119,7 @@ export default function ChatView({ client }: Props) {
                   <div className="mt-2 space-y-2">
                     {/* Sources */}
                     {msg.sources && msg.sources.length > 0 && (
-                      <SourceList sources={msg.sources} />
+                      <SourceList sources={msg.sources} onOpen={docPreview.open} />
                     )}
 
                     {/* Feedback + latency */}
@@ -196,13 +198,21 @@ export default function ChatView({ client }: Props) {
           </button>
         </div>
       </div>
+
+      <DocPreviewModal {...docPreview} onClose={docPreview.close} />
     </div>
   )
 }
 
 // ── Source list ───────────────────────────────────────────────────────────────
 
-function SourceList({ sources }: { sources: Source[] }) {
+function SourceList({
+  sources,
+  onOpen,
+}: {
+  sources: Source[]
+  onOpen: (docId: string, label: string) => void
+}) {
   const [expanded, setExpanded] = useState(false)
 
   return (
@@ -227,7 +237,13 @@ function SourceList({ sources }: { sources: Source[] }) {
               }`}
             >
               <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-medium text-gray-700">{src.doc_title}</span>
+                <button
+                  onClick={() => onOpen(src.doc_id, src.doc_title)}
+                  title="Open original text"
+                  className="text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline text-left"
+                >
+                  {src.doc_title}
+                </button>
                 {src.match_type === 'exact' ? (
                   <span className="text-xs font-semibold text-green-700 bg-green-100 px-1.5 py-0.5 rounded-full ml-2">
                     ✓ Exact match

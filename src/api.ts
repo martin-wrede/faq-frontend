@@ -64,6 +64,18 @@ export class ApiClient {
     return this.request(`/documents/${id}/content`)
   }
 
+  /** The original uploaded file (PDF, DOCX, …) as a Blob. */
+  async documentFile(id: string): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}/documents/${id}/file`, {
+      headers: { Authorization: `Bearer ${this.apiKey}` },
+    })
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new Error(data.error ?? `HTTP ${res.status}`)
+    }
+    return res.blob()
+  }
+
   graph(threshold = 0.4): Promise<{
     nodes: Array<{ id: string; title: string; chunks: number }>
     edges: Array<{ source: string; target: string; similarity: number }>
